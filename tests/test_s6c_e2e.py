@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import importlib
 import io
 import json
 import os
@@ -795,6 +796,26 @@ def test_sibling_isolation_handles_symlinks_namespace_pkgs_and_never_purges_loop
     cli._purge_siblings(ROOT / "examples" / "sealed_bid.py", saved_path, before)
     cli._purge_siblings(ROOT / "README.md", saved_path, before)
     assert "loop.kit" in sys.modules and "pydantic" in sys.modules
+
+
+def test_purge_drops_nested_namespace_packages_in_any_order(tmp_path: Path, monkeypatch) -> None:
+    """A nested namespace package reads its parent from `sys.modules` to list its path, so the
+    purge must not drop the parent first. Many siblings: some child follows its parent in any
+    set order, whatever PYTHONHASHSEED is."""
+    from loop import cli
+
+    names = [f"purge_ns_{i}" for i in range(40)]
+    for name in names:
+        (tmp_path / name / "inner").mkdir(parents=True)
+        (tmp_path / name / "inner" / "leaf.py").write_text("V = 1\n")
+    (tmp_path / "contract.py").write_text("")
+    before, old_path = set(sys.modules), sys.path[:]
+    monkeypatch.syspath_prepend(str(tmp_path))
+    for name in names:
+        importlib.import_module(f"{name}.inner.leaf")
+    cli._purge_siblings(tmp_path, old_path, before)
+    assert not [m for m in sys.modules if m.startswith("purge_ns_")]
+    assert sys.path == old_path
 
 
 def test_run_rejects_a_directory_without_a_contract(tmp_path: Path) -> None:

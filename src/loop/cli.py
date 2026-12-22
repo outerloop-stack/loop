@@ -380,7 +380,7 @@ def _purge_siblings(contract: Path, old_path: list[str], before: set[str]) -> No
     root = (contract / "contract.py" if contract.is_dir() else contract).resolve().parent
     skip = [Path(p).resolve() for p in (sys.prefix, sys.base_prefix, Path(store.__file__).parent)]
     skip += [q for e in old_path if e and root in (q := Path(e).resolve()).parents]
-    for name in set(sys.modules) - before:
+    for name in sorted(set(sys.modules) - before, reverse=True):  # children before parents
         if name != "loop" and not name.startswith("loop."):
             mod = sys.modules[name]
             raw = [f] if (f := getattr(mod, "__file__", None)) else getattr(mod, "__path__", ())
