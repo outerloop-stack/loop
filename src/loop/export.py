@@ -138,20 +138,18 @@ def _sidecars(trial_dir: Path, seat_id: str) -> dict[str, Any]:
 
 
 # ------------------------------------------------ ATIF export
-def _step(event: Event, seen: set[str]) -> dict[str, Any]:
+def _step(event: Event, owners: dict[str, int]) -> dict[str, Any]:
     step: dict[str, Any] = {"step_id": event.seq + 1, "source": "agent" if event.seat else "system",
         "message": f"{event.kind} {json.dumps(event.data, sort_keys=True)}",
         "extra": {"seq": event.seq, "kind": event.kind, "seat": event.seat, "data": event.data}}
     if event.ts:
         step["timestamp"] = event.ts
-    payload = event.data.get("payload")
-    if event.kind == "action" and event.seat and isinstance(payload, dict):
+    if event.kind == "action" and event.seat and isinstance(event.data.get("payload"), dict):
         aid = str(event.data.get("action_id"))
-        if aid in seen:  # a retried action repeats its id: ATIF tool_call_ids must be unique
+        while owners.setdefault(aid, event.seq) != event.seq:
             aid = f"{aid}:{event.seq}"
-        seen.add(aid)
         step["tool_calls"] = [{"tool_call_id": aid, "function_name": str(event.data.get("name")),
-                               "arguments": payload}]
+                               "arguments": event.data["payload"]}]
     return step
 
 
@@ -161,10 +159,12 @@ def export_trial_atif(trial_dir: Path, lens: str = "public") -> dict[str, Any]:
     events, outcome = _view(trial_dir, lens)
     extra: dict[str, Any] = {"lens": lens} | (
         {} if seat_id is None else {"seat_sidecars": _sidecars(trial_dir, seat_id)})
-    seen: set[str] = set()
+    # Reserve each visible action ID for its first use before allocating retry IDs.
+    owners = {str(e.data.get("action_id")): e.seq for e in reversed(events)
+              if e.kind == "action" and e.seat and isinstance(e.data.get("payload"), dict)}
     traj = {"schema_version": ATIF_VERSION, "session_id": trial_dir.name,
             "agent": {"name": "loop", "version": __version__},
-            "steps": [_step(e, seen) for e in events],
+            "steps": [_step(e, owners) for e in events],
             "final_metrics": {"total_steps": len(events), "extra": {"outcome": outcome}},
             "extra": extra}
     validate_atif(traj)

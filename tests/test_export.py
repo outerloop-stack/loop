@@ -463,3 +463,37 @@ def test_write_out_refuses_sealed_dirs_by_identity_not_spelling(tmp_path: Path) 
     assert not (runs / "job" / "x.html").exists()
     write_out("fine", tmp_path / "ok.html", runs, runs / "job")
     assert (tmp_path / "ok.html").read_text() == "fine\n"
+
+
+def test_retry_ids_respect_visible_action_ids(tmp_path: Path) -> None:
+    from loop.export import export_trial_atif
+
+    # Both a preceding and a later action claim potential retry IDs.
+    actions = ["a:2", "a", "a", "a:2:2", "a:2:2:2"]
+    events = [Event(i, "action", {"action_id": aid, "name": "bid", "payload": {}},
+                    vis=("seat_1",) if i == 4 else "public", seat="seat_0")
+              for i, aid in enumerate(actions)]
+    trial = _one_trial(tmp_path, events)
+    for lens, original in (("public", actions[:4]), ("seat:seat_1", actions)):
+        steps = export_trial_atif(trial, lens)["steps"]
+        ids = [s["tool_calls"][0]["tool_call_id"] for s in steps]
+        assert len(set(ids)) == len(original)
+        assert ids[:2] + ids[3:] == original[:2] + original[3:]
+        assert [s["extra"]["data"]["action_id"] for s in steps] == original
+        if lens == "public":
+            assert ids[2] == "a:2:2:2"  # hidden actions cannot affect public allocation
+
+
+@settings(max_examples=40, deadline=None)
+@given(actions=st.lists(st.sampled_from(["a", "a:1", "a:2", "a:2:2", "b", "b:3"]),
+                        min_size=1, max_size=16))
+def test_atif_ids_keep_first_occurrences(tmp_path_factory: Any, actions: list[str]) -> None:
+    from loop.export import export_trial_atif
+
+    trial = _one_trial(tmp_path_factory.mktemp("retry"), [
+        Event(i, "action", {"action_id": aid, "name": "bid", "payload": {}}, seat="seat_0")
+        for i, aid in enumerate(actions)
+    ])
+    ids = [s["tool_calls"][0]["tool_call_id"] for s in export_trial_atif(trial)["steps"]]
+    assert len(ids) == len(set(ids)) == len(actions)
+    assert all(ids[actions.index(aid)] == aid for aid in set(actions))
