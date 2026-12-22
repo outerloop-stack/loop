@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "loops-cli"
-version = "0.2.12"
+version = "0.2.13"
 description = "Open-source runtime and CLI for multi-agent contracts: executable games and mechanisms run as sealed trials."
 readme = "README.md"
 license = "Apache-2.0"
